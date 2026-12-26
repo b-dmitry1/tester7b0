@@ -19,3 +19,19 @@ Custom industrial interface tester board.
 * 2 x ADC
 * 1 x PWM Buzzer
 * Power: 5.0 V >1.0 A via DC005 jack
+
+## Building
+
+```
+git clone --recurse-submodules https://github.com/b-dmitry1/tester7b0.git
+```
+
+`stm32/` is used as a read-only HAL library (git submodule). The loader and
+loaded test applications are built inside the `libstm32-builder` Docker image:
+
+```sh
+./build.sh loader       # loader/bin/firmware.elf, .bin, .hex
+./build.sh apps/ls      # apps/ls/bin/ls.7b0
+```
+
+See `apps/README.md` for the `.7b0` application format and loader API contract.
