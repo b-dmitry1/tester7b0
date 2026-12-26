@@ -146,6 +146,63 @@ Examples:
 > ls my\ dir
 ```
 
+## I2C scanner
+
+`apps/i2cdetect` probes an I2C bus and prints a Linux `i2cdetect`-style
+address map. Loader and FatFs support 8.3 short names only, so the image is
+`i2cdet.7b0` (the `i2cdetect` name is 9 characters and would be rejected by
+the loader).
+
+```text
+> i2cdet 1
+     0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f
+00:                         -- -- -- -- -- -- -- -- 
+10: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- 
+20: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- 
+30: -- -- -- -- -- -- -- -- -- -- -- -- 3c -- -- -- 
+40: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- 
+50: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- 
+60: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- 
+70: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- 
+```
+
+* `BUS` is the HAL I2C port number, `1..4`: `I2C1` is the external 3.3 V
+  connector (`PB8` SCL, `PB9` SDA), `I2C2` is the GT911 touch controller
+  (`PB10` SCL, `PB11` SDA).
+* Addresses `0x08..0x7f` are probed at 100 kHz with a one-byte read (the HAL
+  does not put zero-length transfers on the bus). Addresses `0x00..0x07` are
+  reserved and are shown as blank cells, like Linux `i2cdetect` does.
+* `--` — no answer (NACK), `XX` — probe error (bus busy/timeout),
+  `nn` — device answered with ACK at address `nn`.
+
+## UART bridge
+
+`apps/uartbridge` turns the board into a UART interface converter: it switches
+the console UART1 and the selected board UART to the same baud rate and
+forwards every byte in both directions. Loader and FatFs support 8.3 short
+names only, so the image is `uartbr.7b0`. Both ports are opened as 8N1.
+
+```text
+> uartbr 4 9600
+UART1 <-> UART4 (RS485) bridge, 9600 baud, 8N1
+Switch terminal to 9600 baud. Press Reset to exit.
+```
+
+* `UART` is the HAL port number of the second UART: `2` and `10` — RS232,
+  `3` — 1.8 V, `9` — 3.3 V, `4`, `5`, `7`, `8` — RS485. UART1 is the console,
+  UART6 is not wired on this board.
+* For the RS485 ports the transceiver direction pin is passed to
+  `uart_open` (`PD5` for UART4, `PD4` for UART5, `PC9` for UART7, `PB7` for
+  UART8), so the HAL switches the line direction automatically.
+* The program never returns: switch the terminal to the new baud rate after
+  starting it, and press Reset to exit.
+* Baud rate limits: the HAL programs the 16-bit USART BRR register as
+  `APB / baud`, so with the 140 MHz APB clock the valid range is
+  `2137..9032258` baud (2400 and above work, 1200 does not). An unsupported
+  rate is rejected with the valid range printed.
+* Note: the loader is built from the HAL without `NO_GOBOOT`, so the byte
+  sequence `GoBoot` received on any UART resets the MCU.
+
 ## Build
 
 The `stm32` directory is used only as a read-only HAL library (submodule).
@@ -156,6 +213,8 @@ All loader/application SDK files live in this repository.
 ./build.sh apps/ls               # apps/ls/bin/ls.7b0
 ./build.sh apps/cat              # apps/cat/bin/cat.7b0
 ./build.sh apps/gfxtest          # apps/gfxtest/bin/gfxtest.7b0
+./build.sh apps/i2cdetect        # apps/i2cdetect/bin/i2cdet.7b0
+./build.sh apps/uartbridge       # apps/uartbridge/bin/uartbr.7b0
 ```
 
 Or from a project directory:
@@ -168,12 +227,15 @@ cd apps/ls && ./_compile.sh
 `build.sh` mounts `stm32` as `/libstm32` (read-only) and the repository root as
 `/project` inside the `libstm32-builder` Docker image.
 
-Copy `apps/ls/bin/ls.7b0` and/or `apps/cat/bin/cat.7b0` to the SD card root,
-connect UART1 at 115200 and type in the loader prompt:
+Copy `apps/ls/bin/ls.7b0`, `apps/cat/bin/cat.7b0`,
+`apps/i2cdetect/bin/i2cdet.7b0` and/or `apps/uartbridge/bin/uartbr.7b0` to the
+SD card root, connect UART1 at 115200 and type in the loader prompt:
 
 ```text
 > ls
 > cat TEST.TXT
+> i2cdet 1
+> uartbr 4 9600
 ```
 
 File names are 8.3 short names for now.
