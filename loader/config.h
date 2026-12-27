@@ -5,7 +5,7 @@
 
 #define LOADER_DEFAULT_APP    "GUI"
 
-#define HEAP_SIZE        4096
+#define HEAP_SIZE        2048
 
 #define UART1_RX_SIZE        512
 #define UART1_TX_SIZE        32

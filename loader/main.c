@@ -11,6 +11,8 @@
 #include "console.h"
 #include "display.h"
 #include "rtos_glue.h"
+#include "usb_host.h"
+#include "usb_kbd.h"
 
 #define RXD1        PA10
 #define TXD1        PA9
@@ -493,15 +495,22 @@ static int loader_load_and_run(const char *path, int argc, char **argv)
 
 	// printf("Loading %s (%lu bytes)...\n", path, (unsigned long)hdr.image_size);
 
+	usb_kbd_clear();
+	// Joystick events are an API version 8 addition; older apps must not see
+	// them in the shared queue.
+	usb_joy_set_enabled(hdr.api_version >= 8U);
+
 	entry = (void (*)(int, char **))(uintptr_t)hdr.entry;
 	if (loader_start_app_task(entry, argc, argv, hdr.stack_top) != 0)
 	{
+		usb_joy_set_enabled(0);
 		printf("Cannot start application task\n");
 		return -1;
 	}
 
 	loader_wait_app_task();
 	loader_cleanup_app_tasks();
+	usb_joy_set_enabled(0);
 	loader_restore_console();
 	// printf("\nProgram returned.\n");
 	return 0;
@@ -586,6 +595,10 @@ int main(void)
 	setvbuf(stdin, NULL, _IONBF, 0);
 	setvbuf(stdout, NULL, _IONBF, 0);
 	setvbuf(stderr, NULL, _IONBF, 0);
+
+	usb_host_init();
+	if (!usb_host_port_open(USB_HOST_PORT0))
+		printf("USB host port 0 open failed\n");
 
 	if (!xTaskCreateStatic(loader_cli_task,
 		"loader",

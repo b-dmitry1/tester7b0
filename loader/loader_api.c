@@ -4,6 +4,7 @@
 #include "display.h"
 #include "gt911.h"
 #include "rtos_glue.h"
+#include "usb_kbd.h"
 
 extern FATFS fs;
 
@@ -195,4 +196,6 @@ const loader_api_t loader_api_table =
 	.gt911_get_multitouch = gt911_get_multitouch,
 	.gt911_probe = gt911_probe,
 	.gt911_read_regs = gt911_read_regs,
+
+	.kbd_read_events = usb_kbd_read,
 };

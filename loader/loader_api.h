@@ -19,7 +19,9 @@
 // Version 4: GT911 touch controller API.
 // Version 5: GT911 probe/diagnostic API.
 // Version 6: raw GT911 register read API.
-#define LOADER_API_VERSION  6U
+// Version 7: USB keyboard event queue API.
+// Version 8: USB joystick events share the keyboard event queue (bit 21).
+#define LOADER_API_VERSION  8U
 // Minimum API version required by an application; override at build time if needed.
 #ifndef APP_API_VERSION
 #define APP_API_VERSION     LOADER_API_VERSION
@@ -52,6 +54,40 @@
 
 #define LOADER_MAX_TASKS    3
 #define LOADER_COMMAND_MAX  256
+
+// USB input event queue (API version 7 keyboard, API version 8 joystick).
+// Joystick events use the same queue and fields, with bit 21 set.  The
+// joystick reports buttons as virtual keys; see apps/README.md for the mapping.
+// Event layout:
+//   bits  0..7  ASCII code on press, 0 on release or when there is no ASCII
+//   bits  8..14 XT set 1 scancode (without the E0 prefix)
+//   bit  15     1 = key release, 0 = key press
+//   bit  16     1 = extended (E0-prefixed) XT scancode
+//   bits 17..20 modifier snapshot: Ctrl, Shift, Alt, GUI (left/right merged)
+//   bit  21     1 = joystick event, 0 = keyboard event (API version 8)
+//   bits 22..31 reserved, 0
+#define LOADER_KBD_QUEUE_SIZE            32U
+#define LOADER_INPUT_QUEUE_SIZE          LOADER_KBD_QUEUE_SIZE
+#define LOADER_KBD_EVENT_ASCII_MASK      0xFFU
+#define LOADER_KBD_EVENT_SCANCODE_MASK   0x7FU
+#define LOADER_KBD_EVENT_RELEASE_BIT     15U
+#define LOADER_KBD_EVENT_EXT_BIT         16U
+#define LOADER_KBD_EVENT_CTRL_BIT        17U
+#define LOADER_KBD_EVENT_SHIFT_BIT       18U
+#define LOADER_KBD_EVENT_ALT_BIT         19U
+#define LOADER_KBD_EVENT_GUI_BIT         20U
+#define LOADER_INPUT_EVENT_JOYSTICK_BIT  21U
+#define LOADER_KBD_MOD_CTRL              0x01U
+#define LOADER_KBD_MOD_SHIFT             0x02U
+#define LOADER_KBD_MOD_ALT               0x04U
+#define LOADER_KBD_MOD_GUI               0x08U
+
+#define LOADER_KBD_EVENT_ASCII(e)        ((uint8_t)((e) & LOADER_KBD_EVENT_ASCII_MASK))
+#define LOADER_KBD_EVENT_SCANCODE(e)     ((uint8_t)(((e) >> 8) & LOADER_KBD_EVENT_SCANCODE_MASK))
+#define LOADER_KBD_EVENT_IS_RELEASE(e)   (((e) >> LOADER_KBD_EVENT_RELEASE_BIT) & 1U)
+#define LOADER_KBD_EVENT_IS_EXTENDED(e)  (((e) >> LOADER_KBD_EVENT_EXT_BIT) & 1U)
+#define LOADER_KBD_EVENT_MODIFIERS(e)    (((e) >> LOADER_KBD_EVENT_CTRL_BIT) & 0x0FU)
+#define LOADER_KBD_EVENT_IS_JOYSTICK(e)  (((e) >> LOADER_INPUT_EVENT_JOYSTICK_BIT) & 1U)
 
 typedef void *loader_task_t;
 
@@ -258,6 +294,12 @@ typedef struct
 	void (*gt911_get_multitouch)(multitouch_t *mt);
 	int  (*gt911_probe)(void);
 	int  (*gt911_read_regs)(uint16_t reg, uint8_t *buf, uint8_t len);
+
+	// USB keyboard/joystick input events (API version 7; joystick events are
+	// API version 8). Non-blocking read of up to max_events oldest events;
+	// returns the number copied. If events is NULL the queue is cleared and
+	// 0 is returned.
+	int  (*kbd_read_events)(uint32_t *events, int max_events);
 } loader_api_t;
 
 #define LOADER ((const loader_api_t *)(uintptr_t)LOADER_API_ADDR)

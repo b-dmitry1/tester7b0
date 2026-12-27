@@ -41,6 +41,8 @@ The `.7b0` file is a flat binary produced by `objcopy -O binary`. Its first
   at build time if the application does not need the latest version.
 * API version 2 passes `argc/argv` to `app_start(argc, argv)`.
 * API version 3 adds console, display/drawing, PWM, task and return-command APIs.
+* API version 7 adds the USB keyboard event queue (`kbd_read_events`).
+* API version 8 adds USB joystick events to the same queue (marked by bit 21).
 
 ## FreeRTOS tasks
 
@@ -203,6 +205,84 @@ Switch terminal to 9600 baud. Press Reset to exit.
 * Note: the loader is built from the HAL without `NO_GOBOOT`, so the byte
   sequence `GoBoot` received on any UART resets the MCU.
 
+## USB keyboard and joystick
+
+The loader polls a USB boot-protocol keyboard and an 8-byte USB joystick on the
+OTG_HS port (`PA11`/`PA12`, `OTG_HS_IRQn`) and exposes decoded events through a
+single 32-entry queue. The loader owns the USB pins and the OTG_HS interrupt;
+applications must not reconfigure them. USB host support is enabled by default
+in the loader (`USE_USB_HOST=1`).
+
+```c
+uint32_t events[LOADER_INPUT_QUEUE_SIZE]; /* same as LOADER_KBD_QUEUE_SIZE */
+int n = LOADER->kbd_read_events(events, LOADER_INPUT_QUEUE_SIZE);
+```
+
+`kbd_read_events` returns the number of events read (`0..max_events`). The
+queue is cleared before each application starts. Passing `NULL` as the buffer
+clears the queue and returns `0`; a non-positive `max_events` reads nothing.
+
+Each event is a 32-bit word:
+
+| Bits | Meaning |
+|------|---------|
+| `0..7` | ASCII character on press (US layout, Shift applied; for joystick letters), `0` on release or when there is no ASCII |
+| `8..14` | XT set 1 scancode without the `E0` prefix (for joystick — virtual key scancode) |
+| `15` | `1` = key release |
+| `16` | `1` = extended scancode (`E0`): arrows, Ins/Del/Home/End/PgUp/PgDn, keypad `/` and Enter, GUI, Menu |
+| `17..20` | Modifier snapshot: Ctrl, Shift, Alt, GUI (left and right merged) |
+| `21` | `1` = joystick event, `0` = keyboard event (API version 8) |
+| `22..31` | Reserved, `0` |
+
+Helpers in `loader_api.h`: `LOADER_KBD_EVENT_ASCII(ev)`,
+`LOADER_KBD_EVENT_SCANCODE(ev)`, `LOADER_KBD_EVENT_IS_RELEASE(ev)`,
+`LOADER_KBD_EVENT_IS_EXTENDED(ev)`, `LOADER_KBD_EVENT_MODIFIERS(ev)`,
+`LOADER_KBD_EVENT_IS_JOYSTICK(ev)` and `LOADER_KBD_MOD_CTRL/SHIFT/ALT/GUI`.
+
+Modifiers also generate their own events (`0x1D` Ctrl, `0x2A` Shift, `0x38` Alt,
+`E0 5B` GUI). Within one USB report releases are queued before presses, and
+modifier presses before ordinary key presses. When the queue is full the oldest
+event is dropped. Print Screen and Pause are not supported (they use multi-byte
+`E0`/`E1` sequences); Caps Lock, AltGr and key repeat are not implemented. Only
+the US layout is supported.
+
+### Joystick
+
+Joystick events share the keyboard queue and are delivered only to applications
+whose `.7b0` header requires loader API version 8 or newer; older applications
+see keyboard events only. The joystick state is tracked continuously, and
+events are queued only when a button changes state — idle 100 Hz reports produce
+no events. Within one report releases are queued before presses. As with the
+keyboard, the queue is cleared before an application starts while the previous
+button state is kept, so a button held across the launch produces a release but
+no synthetic press.
+
+Supported profile: report ID `0x01`, 8-byte report. Other joystick formats are
+ignored.
+
+| Report byte | Meaning |
+|-------------|---------|
+| `0` | Report ID, must be `0x01` |
+| `1..2` | Ignored (`0x80` in this device) |
+| `3` | X axis, `0x7F` center; `<= 0x3F` = Left, `>= 0xC0` = Right |
+| `4` | Y axis, `0x7F` center; `<= 0x3F` = Up, `>= 0xC0` = Down |
+| `5` | Buttons: bit 4 `0x10` X, bit 5 `0x20` A, bit 6 `0x40` B, bit 7 `0x80` Y (low nibble `0x0F` ignored) |
+| `6` | Buttons: bit 0 `0x01` D, bit 1 `0x02` E, bit 2 `0x04` F, bit 3 `0x08` G, bit 4 `0x10` Select, bit 5 `0x20` Start |
+| `7` | Ignored |
+
+Virtual key mapping:
+
+| Joystick input | Event scancode | Event ASCII |
+|---|---|---|
+| Left / Right / Up / Down | `E0 4B` / `E0 4D` / `E0 48` / `E0 50` | `0` |
+| A / B / X / Y | `0x1E` / `0x30` / `0x2D` / `0x15` | `'a'` / `'b'` / `'x'` / `'y'` |
+| D / E / F / G | `0x20` / `0x12` / `0x21` / `0x22` | `'d'` / `'e'` / `'f'` / `'g'` |
+| Select / Start | `0x1F` / `0x14` | `'s'` / `'t'` |
+
+Axes are exposed only as digital directions (with a dead band around `0x7F`);
+analog values are not reported. All joystick events have bit 21 set, modifier
+bits `0`, and ASCII `0` on release.
+
 ## Build
 
 The `stm32` directory is used only as a read-only HAL library (submodule).
@@ -215,6 +295,7 @@ All loader/application SDK files live in this repository.
 ./build.sh apps/gfxtest          # apps/gfxtest/bin/gfxtest.7b0
 ./build.sh apps/i2cdetect        # apps/i2cdetect/bin/i2cdet.7b0
 ./build.sh apps/uartbridge       # apps/uartbridge/bin/uartbr.7b0
+./build.sh apps/kbdtest          # apps/kbdtest/bin/kbdtest.7b0
 ```
 
 Or from a project directory:
@@ -228,14 +309,16 @@ cd apps/ls && ./_compile.sh
 `/project` inside the `libstm32-builder` Docker image.
 
 Copy `apps/ls/bin/ls.7b0`, `apps/cat/bin/cat.7b0`,
-`apps/i2cdetect/bin/i2cdet.7b0` and/or `apps/uartbridge/bin/uartbr.7b0` to the
-SD card root, connect UART1 at 115200 and type in the loader prompt:
+`apps/i2cdetect/bin/i2cdet.7b0`, `apps/uartbridge/bin/uartbr.7b0` and/or
+`apps/kbdtest/bin/kbdtest.7b0` to the SD card root, connect UART1 at 115200 and
+type in the loader prompt (`kbdtest` prints `KBD` and `JOY` event sources):
 
 ```text
 > ls
 > cat TEST.TXT
 > i2cdet 1
 > uartbr 4 9600
+> kbdtest
 ```
 
 File names are 8.3 short names for now.
