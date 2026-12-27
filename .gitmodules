@@ -1,3 +1,4 @@
 [submodule "stm32"]
 	path = stm32
 	url = https://github.com/b-dmitry1/stm32
+	branch = main
